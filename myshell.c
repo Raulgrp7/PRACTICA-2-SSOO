@@ -4,6 +4,44 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include "parser.h"
+#include <errno.h>
+
+void cd(tline *linea) {
+    char *ruta;  //Puntero donde guardaremos la direccion de memoria de la ruta
+    char actual[1024]; //Char para almacenar la nueva ruta
+
+    
+    if(linea->ncommands != 1) { //Si el numero de comandos es distinto de 1, salimos. YA que el cd no se ejecuta con tuberias
+        return;
+    }
+
+    if(linea->commands[0].argc == 1) { //Si el numero de comandos es 1, solo cd
+        ruta = getenv("HOME"); //Guardamos en ruta el valor de la variable HOME
+        if(ruta == NULL) { //Si home es nulo ERROR
+            fprintf(stderr, "cd: Variable HOME no definida\n");
+            return;
+        }
+    }
+    else if(linea->commands[0].argc == 2) { //Si el usuario nos introduce una ruta destino, la asignamos a la variable ruta
+        ruta = linea->commands[0].argv[1];
+    }
+    else { //Si hay demasiados argumentos, mostramos error y salimos
+        fprintf(stderr, "cd: Demasiados argumentos\n"); 
+        return;
+    }
+
+    if(chdir(ruta) != 0) { //Ejecutamos chdir, si chdir tuvo exito entonces devuelve 0, sino error
+        fprintf(stderr, "cd: %s: %s\n", ruta, strerror(errno));
+        return;
+    }
+
+    if(getcwd(actual, sizeof(actual)) != NULL) { //Recogemos la ruta actual y la imprimimos por salida estandar
+        fprintf(stdout, "%s\n", actual);
+    }
+
+}
+
+
 
 int main (void) {
     char buffer[1024]; //Buffer donde almacenamos lo que nos llega por entrada estandar y que le pasamos a tokenize
@@ -30,7 +68,7 @@ int main (void) {
             break; // Exit lo que hace es salir por tanto simplemente hacemos break; 
         }
         else if (strcmp(linea->commands[0].argv[0], "cd") == 0) {
-            // llamamos a su funcion 
+            cd(linea);
         }
         else if (strcmp(linea->commands[0].argv[0], "umask") == 0) {
             // llamamos a su funcion 
