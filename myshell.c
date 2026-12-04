@@ -82,11 +82,20 @@
             }
 
 
-            else { // Aqui van los mandatos externos 
+            else { //Mandatos externos 
                 int fd_redir;
-               
-                
+                int fd[2];
+                int fd_entrada = -1;
+                pid_t *pids = malloc(linea->ncommands * sizeof(pid_t));
+
                 for(i = 0; i < linea->ncommands; i++) {
+                    if(i < linea->ncommands - 1) {
+                        if(pipe(fd) < 0) {
+                            perror("pipe");
+                            exit(1);
+                        }
+                    }
+
                     pid = fork();
 
                     if(pid < 0) {
@@ -94,38 +103,45 @@
                         exit(-1);
                     }
                     else if(pid == 0) {
-                        //REDIRECCIONES
+                        if(i > 0) {
+                            dup2(fd_entrada, STDIN_FILENO);
+                            close(fd_entrada);
+                        }
+                        if(i < linea->ncommands - 1) {
+                            dup2(fd[1], STDOUT_FILENO);
+                            close(fd[0]);
+                            close(fd[1]);
+                        }
+
                         if (i == 0 && linea->redirect_input != NULL) {
-                        fd_redir = open(linea->redirect_input, O_RDONLY);
-                        if (fd_redir < 0) {
-                            fprintf(stderr, "%s: Error. %s\n", linea->redirect_input, strerror(errno));
-                            exit(1);
+                            fd_redir = open(linea->redirect_input, O_RDONLY);
+                            if (fd_redir < 0) {
+                                fprintf(stderr, "%s: Error. %s\n", linea->redirect_input, strerror(errno));
+                                exit(1);
+                            }
+                            dup2(fd_redir, STDIN_FILENO);
+                            close(fd_redir);
                         }
-                        dup2(fd_redir, STDIN_FILENO);
-                        close(fd_redir);
-                    }
 
-                    if (i == linea->ncommands - 1 && linea->redirect_output != NULL) {
-                        fd_redir = open(linea->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                        if (fd_redir < 0) {
-                            fprintf(stderr, "%s: Error. %s\n", linea->redirect_output, strerror(errno));
-                            exit(1);
+                        if (i == linea->ncommands - 1 && linea->redirect_output != NULL) {
+                            fd_redir = open(linea->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                            if (fd_redir < 0) {
+                                fprintf(stderr, "%s: Error. %s\n", linea->redirect_output, strerror(errno));
+                                exit(1);
+                            }
+                            dup2(fd_redir, STDOUT_FILENO);
+                            close(fd_redir);
                         }
-                        dup2(fd_redir, STDOUT_FILENO);
-                        close(fd_redir);
-                    }
 
-                    if (i == linea->ncommands - 1 && linea->redirect_error != NULL) {
-                        fd_redir = open(linea->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-                        if (fd_redir < 0) {
-                            fprintf(stderr, "%s: Error. %s\n", linea->redirect_error, strerror(errno));
-                            exit(1);
+                        if (i == linea->ncommands - 1 && linea->redirect_error != NULL) {
+                            fd_redir = open(linea->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                            if (fd_redir < 0) {
+                                fprintf(stderr, "%s: Error. %s\n", linea->redirect_error, strerror(errno));
+                                exit(1);
+                            }
+                            dup2(fd_redir, STDERR_FILENO);
+                            close(fd_redir);
                         }
-                        dup2(fd_redir, STDERR_FILENO);
-                        close(fd_redir);
-                    }
-
-
 
                         if(linea->commands[i].filename == NULL) {
                             fprintf(stderr, "%s: No se encuentra el mandato\n", linea->commands[i].argv[0]);
@@ -136,9 +152,23 @@
                         exit(1);
                     }
                     else {
-                        waitpid(pid, NULL, 0);
+                        pids[i] = pid;
+
+                        if(i > 0) {
+                            close(fd_entrada);
+                        }
+                        if(i < linea->ncommands - 1) {
+                            close(fd[1]);
+                            fd_entrada = fd[0];
+                        }
                     }
                 }
+
+                for(i = 0; i < linea->ncommands; i++) {
+                    waitpid(pids[i], NULL, 0);
+                }
+
+                free(pids);
             }
         }
 
