@@ -6,6 +6,7 @@
     #include "parser.h"
     #include <errno.h>
     #include <fcntl.h>
+    #include <sys/stat.h>
 
     void cd (tline *linea) {
         char *ruta;  //Puntero donde guardaremos la direccion de memoria de la ruta
@@ -43,6 +44,34 @@
     }
 
 
+    void mi_umask(tline *linea) {
+    mode_t actual;
+    long valor;
+    char *endptr;
+
+    if (linea->ncommands != 1) {
+        return;
+    }
+
+    if (linea->commands[0].argc == 1) {
+        actual = umask(0);
+        umask(actual);
+        fprintf(stdout, "%04o\n", actual);
+    }
+    else if (linea->commands[0].argc == 2) {
+        errno = 0;
+        valor = strtol(linea->commands[0].argv[1], &endptr, 8);
+        if (errno != 0 || *endptr != '\0' || linea->commands[0].argv[1][0] == '\0' || valor < 0 || valor > 0777) {
+            fprintf(stderr, "umask: %s: valor octal inválido\n", linea->commands[0].argv[1]);
+            return;
+        }
+        umask((mode_t)valor);
+    }
+    else {
+        fprintf(stderr, "umask: Demasiados argumentos\n");
+    }
+}
+
 
     int main (void) {
         char buffer[1024]; //Buffer donde almacenamos lo que nos llega por entrada estandar y que le pasamos a tokenize
@@ -72,7 +101,7 @@
                 cd(linea);
             }
             else if (strcmp(linea->commands[0].argv[0], "umask") == 0) {
-                // llamamos a su funcion 
+                mi_umask(linea);// llamamos a su funcion 
             }
             else if (strcmp(linea->commands[0].argv[0], "jobs") == 0) {
                 // llamamos a su funcion 
