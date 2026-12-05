@@ -1,14 +1,29 @@
-    #include <stdio.h>
-    #include <stdlib.h>
-    #include <string.h>
-    #include <unistd.h>
-    #include <sys/wait.h>
-    #include "parser.h"
-    #include <errno.h>
-    #include <fcntl.h>
-    #include <sys/stat.h>
-    #include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include "parser.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <signal.h>
 
+#define MAX_JOBS 64 // Número máximo de trabajos simultáneos en la lista
+#define LIBRE   0   // Hueco disponible en la lista de trabajos
+#define RUNNING 1   // Trabajo ejecutándose en segundo plano (&)
+#define STOPPED 2   // Trabajo detenido temporalmente con Ctrl+Z (SIGTSTP)
+
+typedef struct {
+    int id;             // Número de trabajo mostrado al usuario ([1], [2]...)
+    pid_t *pids;        // Array dinámico con los PIDs de los procesos de la línea
+    int ncommands;      // Número total de mandatos enlazados en la tubería
+    int vivos;          // Contador de procesos de este trabajo que aún no han terminado
+    int estado;         // Estado actual del trabajo (LIBRE, RUNNING o STOPPED)
+    char comando[1024]; // Texto del mandato original introducido por el usuario
+} Trabajo;
+
+Trabajo lista_jobs[MAX_JOBS]; // Tabla global que almacena todos los trabajos activos o parados
 
 
     pid_t *pids_fg = NULL;
@@ -107,6 +122,46 @@ void manejador_sigtstp(int sig) {
     }
 }
 
+void registrar_job(pid_t *pids, int ncommands, char *linea_original, int estado) {
+    int i;
+    int max_id;
+
+    //Buscamos cuál es el número [id] más alto en uso, lo almacenamos en max_id para luego incrementarlo al añadir un nuevo trabajo
+    max_id = 0;
+    for (i = 0; i < MAX_JOBS; i++) { //Recorremos todos los trabajos
+        if (lista_jobs[i].estado != LIBRE && lista_jobs[i].id > max_id) { //Si hemos encontrado un trabajo que no este libre y su id sea mayor a max_id(en el primer caso 0, en el segundo 1...)
+            max_id = lista_jobs[i].id; //Actualizamos max_id
+        }
+    }
+
+    
+    for (i = 0; i < MAX_JOBS; i++) {   //Buscamos el primer hueco LIBRE y guardamos los datos del trabajo
+        if (lista_jobs[i].estado == LIBRE) {
+            lista_jobs[i].id = max_id + 1;
+            lista_jobs[i].pids = pids;
+            lista_jobs[i].ncommands = ncommands;
+            lista_jobs[i].vivos = ncommands;
+            lista_jobs[i].estado = estado;
+
+            // Copiamos el texto del mandato y borramos el '\n' del Enter final
+            strncpy(lista_jobs[i].comando, linea_original, sizeof(lista_jobs[i].comando) - 1);
+            lista_jobs[i].comando[sizeof(lista_jobs[i].comando) - 1] = '\0';
+            lista_jobs[i].comando[strcspn(lista_jobs[i].comando, "\n")] = '\0';
+
+            //Imprimimos por pantalla según cómo haya entrado
+            if (estado == RUNNING) {
+                printf("[%d] %d\n", lista_jobs[i].id, pids[ncommands - 1]);
+            } else if (estado == STOPPED) {
+                printf("[%d]+ Stopped                 %s\n", lista_jobs[i].id, lista_jobs[i].comando);
+            }
+            return;
+        }
+    }
+
+    fprintf(stderr, "Error: límite de trabajos alcanzado\n");
+    free(pids);
+}
+
 
 
     int main (void) {
@@ -114,6 +169,11 @@ void manejador_sigtstp(int sig) {
         pid_t pid; //Proceso para crear hijo
         tline *linea; //Variable de tipo puntero a linea que usamos para apuntar a la funcion tokenize()
         int i;
+        int parado;
+        int fd_redir;
+        int fd[2];
+        int fd_entrada = -1;
+        pid_t *pids;
 
         signal(SIGQUIT, SIG_IGN);
         signal(SIGINT, manejador_sigint);
@@ -151,11 +211,8 @@ void manejador_sigtstp(int sig) {
             }
 
 
-            else { //Mandatos externos 
-                int fd_redir;
-                int fd[2];
-                int fd_entrada = -1;
-                pid_t *pids = malloc(linea->ncommands * sizeof(pid_t));
+            else { // Mandatos externos
+                 pids = malloc(linea->ncommands * sizeof(pid_t));
 
                 for(i = 0; i < linea->ncommands; i++) {
                     if(i < linea->ncommands - 1) {
@@ -243,29 +300,34 @@ void manejador_sigtstp(int sig) {
                 }
 
                 if (!linea->background) {
-                    // Registramos los procesos actuales como foreground para los manejadores
                     pids_fg = pids;
                     num_fg = linea->ncommands;
+                    parado = 0;
 
                     for (i = 0; i < linea->ncommands; i++) {
                         int status;
-                        // WUNTRACED permite que waitpid termine si el hijo se para con Ctrl+Z
                         waitpid(pids[i], &status, WUNTRACED);
 
                         if (WIFSTOPPED(status)) {
-                            // Aquí el hijo ha sido parado por Ctrl+Z (más adelante lo guardarás para 'jobs' y 'bg')
+                            parado = 1;
+                            break; // Si se paró con Ctrl+Z, dejamos de esperar
                         }
                     }
 
-                    // Limpiamos el registro de foreground
                     pids_fg = NULL;
                     num_fg = 0;
+
+                    if (parado == 1) {
+                    // Guardamos el trabajo como STOPPED y NO hacemos free(pids)
+                        registrar_job(pids, linea->ncommands, buffer, STOPPED);
+                    } else {
+                    // Terminó normal o con Ctrl+C: liberamos memoria
                     free(pids);
+                    }
                 } else {
-                    // En background NO esperamos con waitpid
-                    // (Aquí guardarás 'pids' en tu lista de jobs; si aún no tienes jobs, haz free(pids))
-                    free(pids);
-                }
+                // Llevaba &: guardamos el trabajo como RUNNING 
+                    registrar_job(pids, linea->ncommands, buffer, RUNNING);
+                        }
             }
         }
 
