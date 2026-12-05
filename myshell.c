@@ -7,6 +7,13 @@
     #include <errno.h>
     #include <fcntl.h>
     #include <sys/stat.h>
+    #include <signal.h>
+
+
+
+    pid_t *pids_fg = NULL;
+    int num_fg = 0;
+
 
     void cd (tline *linea) {
         char *ruta;  //Puntero donde guardaremos la direccion de memoria de la ruta
@@ -73,11 +80,44 @@
 }
 
 
+
+
+
+// Manejador de SIGINT (Ctrl+C) en el padre
+void manejador_sigint(int sig) {
+    printf("\n");
+    // Si NO hay comandos corriendo en primer plano, pintamos un prompt nuevo
+    if (num_fg == 0) {
+        printf("msh> ");
+        fflush(stdout);
+    }
+}
+
+// Manejador de SIGTSTP (Ctrl+Z) en el padre
+void manejador_sigtstp(int sig) {
+    printf("\n");
+    if (num_fg > 0 && pids_fg != NULL) {
+        // Si hay procesos en foreground, los paramos uno a uno
+        for (int i = 0; i < num_fg; i++) {
+            kill(pids_fg[i], SIGSTOP);
+        }
+    } else {
+        printf("msh> ");
+        fflush(stdout);
+    }
+}
+
+
+
     int main (void) {
         char buffer[1024]; //Buffer donde almacenamos lo que nos llega por entrada estandar y que le pasamos a tokenize
         pid_t pid; //Proceso para crear hijo
         tline *linea; //Variable de tipo puntero a linea que usamos para apuntar a la funcion tokenize()
         int i;
+
+        signal(SIGQUIT, SIG_IGN);
+        signal(SIGINT, manejador_sigint);
+        signal(SIGTSTP, manejador_sigtstp);
 
         while(1) {
             fprintf(stdout, "msh> "); //Empezamos imprimiendo el prompt "msh>"
@@ -176,6 +216,15 @@
                             fprintf(stderr, "%s: No se encuentra el mandato\n", linea->commands[i].argv[0]);
                             exit(1);
                         }
+                        if (linea->background) {
+                            signal(SIGINT, SIG_IGN);
+                            signal(SIGQUIT, SIG_IGN);
+                            signal(SIGTSTP, SIG_IGN);
+                        } else {
+                            signal(SIGINT, SIG_DFL);
+                            signal(SIGQUIT, SIG_DFL);
+                            signal(SIGTSTP, SIG_DFL);
+                        }
                         execv(linea->commands[i].filename, linea->commands[i].argv);
                         perror("execv");
                         exit(1);
@@ -193,11 +242,30 @@
                     }
                 }
 
-                for(i = 0; i < linea->ncommands; i++) {
-                    waitpid(pids[i], NULL, 0);
-                }
+                if (!linea->background) {
+                    // Registramos los procesos actuales como foreground para los manejadores
+                    pids_fg = pids;
+                    num_fg = linea->ncommands;
 
-                free(pids);
+                    for (i = 0; i < linea->ncommands; i++) {
+                        int status;
+                        // WUNTRACED permite que waitpid termine si el hijo se para con Ctrl+Z
+                        waitpid(pids[i], &status, WUNTRACED);
+
+                        if (WIFSTOPPED(status)) {
+                            // Aquí el hijo ha sido parado por Ctrl+Z (más adelante lo guardarás para 'jobs' y 'bg')
+                        }
+                    }
+
+                    // Limpiamos el registro de foreground
+                    pids_fg = NULL;
+                    num_fg = 0;
+                    free(pids);
+                } else {
+                    // En background NO esperamos con waitpid
+                    // (Aquí guardarás 'pids' en tu lista de jobs; si aún no tienes jobs, haz free(pids))
+                    free(pids);
+                }
             }
         }
 
