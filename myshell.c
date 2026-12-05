@@ -163,6 +163,29 @@ void registrar_job(pid_t *pids, int ncommands, char *linea_original, int estado)
 }
 
 
+void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo plano y actualizar el struct TRABAJOS
+    int i; //Indice para recorrer los trabajos de la lista
+    int j; //Indice para recorrer los PIDs dentro de cada trabajo(Por si tenemso mas de un mandato(tuberias))
+
+    for (i = 0; i < MAX_JOBS; i++) { //Recorremos toda la lista de trabajos
+        if (lista_jobs[i].estado != LIBRE) { //Si el hueco esta ocupado, miramos dentro
+            for (j = 0; j < lista_jobs[i].ncommands; j++) { //Recorremos todos los PIDs de los mandatos de ese trabajo
+                if (lista_jobs[i].pids[j] == pid) { //Si el PID coincide con el proceso que acaba de terminar
+                    lista_jobs[i].vivos--; //Restamos 1 al contador de procesos vivos de este trabajo
+
+                    if (lista_jobs[i].vivos == 0) { //Si ya han terminado todos los procesos de este trabajo, lo quitamos
+                        free(lista_jobs[i].pids); //Liberamos la memoria del array de PIDs
+                        lista_jobs[i].pids = NULL; //Dejamos el puntero a NULL por seguridad
+                        lista_jobs[i].estado = LIBRE; //Marcamos el hueco como LIBRE para poder reutilizarlo
+                    }
+                    return; //Salimos de la funcion porque ya hemos actualizado el trabajo
+                }
+            }
+        }
+    }
+}
+
+
 
     int main (void) {
         char buffer[1024]; //Buffer donde almacenamos lo que nos llega por entrada estandar y que le pasamos a tokenize
@@ -174,13 +197,18 @@ void registrar_job(pid_t *pids, int ncommands, char *linea_original, int estado)
         int fd[2];
         int fd_entrada = -1;
         pid_t *pids;
+        pid_t pid_term; //Variable donde guardamos el PID del hijo en segundo plano que acaba de morir
 
         signal(SIGQUIT, SIG_IGN);
         signal(SIGINT, manejador_sigint);
         signal(SIGTSTP, manejador_sigtstp);
 
         while(1) {
-            fprintf(stdout, "msh> "); //Empezamos imprimiendo el prompt "msh>"
+            while ((pid_term = waitpid(-1, NULL, WNOHANG)) > 0) { //Comprobamos sin bloquear si algun hijo en segundo plano ha terminado
+                actualizar_job(pid_term); //Si ha terminado alguno, lo actualizamos en la lista y limpiamos el zombi
+            }
+
+            fprintf(stdout, "msh> "); //Imprimimos el prompt "msh>"
             fflush(stdout); //Ignoramos linea vacia y vovlemos a mostrar el prompt
 
             if(fgets(buffer, 1024, stdin) == NULL) { //Si no nos llega nada por entrada estandar, hacemos salto de linea y salimos del bucle
