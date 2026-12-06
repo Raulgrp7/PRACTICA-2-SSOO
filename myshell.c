@@ -29,7 +29,22 @@ Trabajo lista_jobs[MAX_JOBS]; // Tabla global que almacena todos los trabajos ac
     pid_t *pids_fg = NULL;
     int num_fg = 0;
 
+    
+    int obtener_max_id(void) { //Funcion para encontrar el trabajo mas alto
+        int i; //Indice para recorrer toda la lista de trabajos
+        int max_id; //Guardara el id mas alto que encontremos activo
 
+        max_id = 0;
+        for (i = 0; i < MAX_JOBS; i++) { //Recorremos los 64 huecos de la lista
+         if (lista_jobs[i].estado != LIBRE && lista_jobs[i].id > max_id) { //Si esta ocupado y su id es mayor
+            max_id = lista_jobs[i].id; //Actualizamos max_id
+         }
+        }
+
+        return max_id; //Devolvemos el id mas alto (o 0 si no hay ninguno)
+    }
+
+    //MANDATOS INTERNOS
     void cd (tline *linea) {
         char *ruta;  //Puntero donde guardaremos la direccion de memoria de la ruta
         char actual[1024]; //Char para almacenar la nueva ruta
@@ -94,6 +109,35 @@ Trabajo lista_jobs[MAX_JOBS]; // Tabla global que almacena todos los trabajos ac
     }
 }
 
+void jobs(tline *linea) {
+    int i; //Indice para recorrer toda la lista de trabajos
+    int max_id; //Guardara el id mas alto activo para saber cual lleva el signo '+'
+    char signo; //Sera '+' para el trabajo mas reciente y '-' para el resto
+
+    if (linea->ncommands != 1) { //Si jobs va dentro de una tuberia no hacemos nada, igual que en cd y umask
+        return;
+    }
+
+    max_id = obtener_max_id();
+
+    //Recorremos la lista e imprimimos solo los trabajos que estan corriendo o parados
+    for (i = 0; i < MAX_JOBS; i++) { //Volvemos a recorrer toda la lista
+        if (lista_jobs[i].estado != LIBRE) { //Filtramos para saltarnos los huecos libres
+            if (lista_jobs[i].id == max_id) { //Si es el trabajo mas reciente lleva '+'
+                signo = '+';
+            } else { //Si es un trabajo anterior lleva '-'
+                signo = '-';
+            }
+
+            if (lista_jobs[i].estado == RUNNING) { //Si se lanzo con & o se reanudo con bg
+                fprintf(stdout, "[%d]%c Running                 %s\n", lista_jobs[i].id, signo, lista_jobs[i].comando);
+            } else if (lista_jobs[i].estado == STOPPED) { //Si se quedo pausado con Ctrl+Z
+                fprintf(stdout, "[%d]%c Stopped                 %s\n", lista_jobs[i].id, signo, lista_jobs[i].comando);
+            }
+        }
+    }
+}
+
 
 
 
@@ -122,17 +166,13 @@ void manejador_sigtstp(int sig) {
     }
 }
 
+
+
 void registrar_job(pid_t *pids, int ncommands, char *linea_original, int estado) {
     int i;
     int max_id;
 
-    //Buscamos cuál es el número [id] más alto en uso, lo almacenamos en max_id para luego incrementarlo al añadir un nuevo trabajo
-    max_id = 0;
-    for (i = 0; i < MAX_JOBS; i++) { //Recorremos todos los trabajos
-        if (lista_jobs[i].estado != LIBRE && lista_jobs[i].id > max_id) { //Si hemos encontrado un trabajo que no este libre y su id sea mayor a max_id(en el primer caso 0, en el segundo 1...)
-            max_id = lista_jobs[i].id; //Actualizamos max_id
-        }
-    }
+    max_id = obtener_max_id();
 
     
     for (i = 0; i < MAX_JOBS; i++) {   //Buscamos el primer hueco LIBRE y guardamos los datos del trabajo
@@ -232,7 +272,7 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                 mi_umask(linea);// llamamos a su funcion 
             }
             else if (strcmp(linea->commands[0].argv[0], "jobs") == 0) {
-                // llamamos a su funcion 
+                jobs(linea); 
             }
             else if (strcmp(linea->commands[0].argv[0], "bg") == 0) {
                 // llamamos a su funcion 
