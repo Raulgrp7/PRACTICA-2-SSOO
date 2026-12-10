@@ -141,6 +141,73 @@ void jobs(tline *linea) {
 
 
 
+void bg(tline *linea) {
+    int i, j;
+    int idx = -1; // Índice en lista_jobs del trabajo elegido
+    int id_buscado;
+    char *arg;
+
+    if (linea->ncommands != 1) {
+        return;
+    }
+
+    if (linea->commands[0].argc == 1) {
+        // Caso 1: "bg" sin argumentos -> buscamos el trabajo STOPPED con mayor id
+        int max_stopped_id = 0;
+        for (i = 0; i < MAX_JOBS; i++) {
+            if (lista_jobs[i].estado == STOPPED && lista_jobs[i].id > max_stopped_id) {
+                max_stopped_id = lista_jobs[i].id;
+                idx = i;
+            }
+        }
+        if (idx == -1) {
+            fprintf(stderr, "bg: no hay ningún trabajo parado\n");
+            return;
+        }
+    } 
+    else if (linea->commands[0].argc == 2) {
+        // Caso 2: "bg N" o "bg %N" -> buscamos el trabajo con ese id
+        arg = linea->commands[0].argv[1];
+        if (arg[0] == '%') {
+            arg++; // Saltamos el '%' si lo escribió
+        }
+        id_buscado = atoi(arg);
+
+        for (i = 0; i < MAX_JOBS; i++) {
+            if (lista_jobs[i].estado != LIBRE && lista_jobs[i].id == id_buscado) {
+                idx = i;
+                break;
+            }
+        }
+
+        if (idx == -1) {
+            fprintf(stderr, "bg: %s: no existe ese trabajo\n", linea->commands[0].argv[1]);
+            return;
+        }
+        if (lista_jobs[idx].estado != STOPPED) {
+            fprintf(stderr, "bg: el trabajo [%d] ya está en ejecución\n", lista_jobs[idx].id);
+            return;
+        }
+    } 
+    else {
+        fprintf(stderr, "bg: Demasiados argumentos\n");
+        return;
+    }
+
+    // Reanudamos todos los procesos de ese trabajo (por si era una tubería)
+    for (j = 0; j < lista_jobs[idx].ncommands; j++) {
+        kill(lista_jobs[idx].pids[j], SIGCONT);
+    }
+
+    // Actualizamos su estado a RUNNING y lo mostramos
+    lista_jobs[idx].estado = RUNNING;
+    fprintf(stdout, "[%d]+ %s &\n", lista_jobs[idx].id, lista_jobs[idx].comando);
+}
+
+
+
+
+
 
 // Manejador de SIGINT (Ctrl+C) en el padre
 void manejador_sigint(int sig) {
@@ -275,7 +342,7 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                 jobs(linea); 
             }
             else if (strcmp(linea->commands[0].argv[0], "bg") == 0) {
-                // llamamos a su funcion 
+                bg(linea);// llamamos a su funcion 
             }
 
 
