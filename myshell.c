@@ -45,24 +45,19 @@ Trabajo lista_jobs[MAX_JOBS]; // Tabla global que almacena todos los trabajos ac
     }
 
     //MANDATOS INTERNOS
-    void cd (tline *linea) {
+    void cd (tline *linea, int i) {
         char *ruta;  //Puntero donde guardaremos la direccion de memoria de la ruta
         char actual[1024]; //Char para almacenar la nueva ruta
 
-        
-        if(linea->ncommands != 1) { //Si el numero de comandos es distinto de 1, salimos. YA que el cd no se ejecuta con tuberias
-            return;
-        }
-
-        if(linea->commands[0].argc == 1) { //Si el numero de comandos es 1, solo cd
+        if(linea->commands[i].argc == 1) { //Si el numero de comandos es 1, solo cd
             ruta = getenv("HOME"); //Guardamos en ruta el valor de la variable HOME
             if(ruta == NULL) { //Si home es nulo ERROR
                 fprintf(stderr, "cd: Variable HOME no definida\n");
                 return;
             }
         }
-        else if(linea->commands[0].argc == 2) { //Si el usuario nos introduce una ruta destino, la asignamos a la variable ruta
-            ruta = linea->commands[0].argv[1];
+        else if(linea->commands[i].argc == 2) { //Si el usuario nos introduce una ruta destino, la asignamos a la variable ruta
+            ruta = linea->commands[i].argv[1];
         }
         else { //Si hay demasiados argumentos, mostramos error y salimos
             fprintf(stderr, "cd: Demasiados argumentos\n"); 
@@ -81,49 +76,41 @@ Trabajo lista_jobs[MAX_JOBS]; // Tabla global que almacena todos los trabajos ac
     }
 
 
-    void mi_umask(tline *linea) {
-    mode_t actual;
-    long valor;
-    char *endptr;
+    void mi_umask(tline *linea, int i) {
+        mode_t actual;
+        long valor;
+        char *endptr;
 
-    if (linea->ncommands != 1) {
-        return;
-    }
-
-    if (linea->commands[0].argc == 1) {
-        actual = umask(0);
-        umask(actual);
-        fprintf(stdout, "%04o\n", actual);
-    }
-    else if (linea->commands[0].argc == 2) {
-        errno = 0;
-        valor = strtol(linea->commands[0].argv[1], &endptr, 8);
-        if (errno != 0 || *endptr != '\0' || linea->commands[0].argv[1][0] == '\0' || valor < 0 || valor > 0777) {
-            fprintf(stderr, "umask: %s: valor octal inválido\n", linea->commands[0].argv[1]);
-            return;
+        if (linea->commands[i].argc == 1) {
+            actual = umask(0);
+            umask(actual);
+            fprintf(stdout, "%04o\n", actual);
         }
+        else if (linea->commands[i].argc == 2) {
+            errno = 0;
+            valor = strtol(linea->commands[i].argv[1], &endptr, 8);
+            if (errno != 0 || *endptr != '\0' || linea->commands[i].argv[1][0] == '\0' || valor < 0 || valor > 0777) {
+                fprintf(stderr, "umask: %s: valor octal inválido\n", linea->commands[i].argv[1]);
+                return;
+            }
         umask((mode_t)valor);
-    }
-    else {
-        fprintf(stderr, "umask: Demasiados argumentos\n");
-    }
-}
-
-void jobs(tline *linea) {
-    int i; //Indice para recorrer toda la lista de trabajos
-    int max_id; //Guardara el id mas alto activo para saber cual lleva el signo '+'
-    char signo; //Sera '+' para el trabajo mas reciente y '-' para el resto
-
-    if (linea->ncommands != 1) { //Si jobs va dentro de una tuberia no hacemos nada, igual que en cd y umask
-        return;
+        }
+        else {
+            fprintf(stderr, "umask: Demasiados argumentos\n");
+        }
     }
 
-    max_id = obtener_max_id();
+    void jobs(void) {
+        int i; //Indice para recorrer toda la lista de trabajos
+        int max_id; //Guardara el id mas alto activo para saber cual lleva el signo '+'
+        char signo; //Sera '+' para el trabajo mas reciente y '-' para el resto
 
-    //Recorremos la lista e imprimimos solo los trabajos que estan corriendo o parados
-    for (i = 0; i < MAX_JOBS; i++) { //Volvemos a recorrer toda la lista
-        if (lista_jobs[i].estado != LIBRE) { //Filtramos para saltarnos los huecos libres
-            if (lista_jobs[i].id == max_id) { //Si es el trabajo mas reciente lleva '+'
+        max_id = obtener_max_id();
+
+        //Recorremos la lista e imprimimos solo los trabajos que estan corriendo o parados
+        for (i = 0; i < MAX_JOBS; i++) { //Volvemos a recorrer toda la lista
+            if (lista_jobs[i].estado != LIBRE) { //Filtramos para saltarnos los huecos libres
+                if (lista_jobs[i].id == max_id) { //Si es el trabajo mas reciente lleva '+'
                 signo = '+';
             } else { //Si es un trabajo anterior lleva '-'
                 signo = '-';
@@ -133,66 +120,63 @@ void jobs(tline *linea) {
                 fprintf(stdout, "[%d]%c Running                 %s\n", lista_jobs[i].id, signo, lista_jobs[i].comando);
             } else if (lista_jobs[i].estado == STOPPED) { //Si se quedo pausado con Ctrl+Z
                 fprintf(stdout, "[%d]%c Stopped                 %s\n", lista_jobs[i].id, signo, lista_jobs[i].comando);
+                }
             }
         }
     }
-}
 
 
 
 
-void bg(tline *linea) {
-    int i, j;
-    int idx = -1; // Índice en lista_jobs del trabajo elegido
-    int id_buscado;
-    char *arg;
+    void bg(tline *linea, int pos) {
+        int i, j;
+        int idx = -1; // Índice en lista_jobs del trabajo elegido
+        int id_buscado;
+        int max_stopped_id;
+        char *arg;
 
-    if (linea->ncommands != 1) {
-        return;
-    }
-
-    if (linea->commands[0].argc == 1) {
-        // Caso 1: "bg" sin argumentos -> buscamos el trabajo STOPPED con mayor id
-        int max_stopped_id = 0;
-        for (i = 0; i < MAX_JOBS; i++) {
-            if (lista_jobs[i].estado == STOPPED && lista_jobs[i].id > max_stopped_id) {
-                max_stopped_id = lista_jobs[i].id;
-                idx = i;
+        if (linea->commands[pos].argc == 1) {
+            // Caso 1: "bg" sin argumentos -> buscamos el trabajo STOPPED con mayor id
+            max_stopped_id = 0;
+            for (i = 0; i < MAX_JOBS; i++) {
+                if (lista_jobs[i].estado == STOPPED && lista_jobs[i].id > max_stopped_id) {
+                    max_stopped_id = lista_jobs[i].id;
+                    idx = i;
+                }
             }
-        }
-        if (idx == -1) {
-            fprintf(stderr, "bg: no hay ningún trabajo parado\n");
-            return;
-        }
-    } 
-    else if (linea->commands[0].argc == 2) {
-        // Caso 2: "bg N" o "bg %N" -> buscamos el trabajo con ese id
-        arg = linea->commands[0].argv[1];
-        if (arg[0] == '%') {
-            arg++; // Saltamos el '%' si lo escribió
-        }
-        id_buscado = atoi(arg);
-
-        for (i = 0; i < MAX_JOBS; i++) {
-            if (lista_jobs[i].estado != LIBRE && lista_jobs[i].id == id_buscado) {
-                idx = i;
-                break;
+            if (idx == -1) {
+                fprintf(stderr, "bg: no hay ningún trabajo parado\n");
+                return;
             }
-        }
+        } 
+        else if (linea->commands[pos].argc == 2) {
+            // Caso 2: "bg N" o "bg %N" -> buscamos el trabajo con ese id
+            arg = linea->commands[pos].argv[1];
+            if (arg[0] == '%') {
+                arg++; // Saltamos el '%' si lo escribió
+            }
+            id_buscado = atoi(arg);
 
-        if (idx == -1) {
-            fprintf(stderr, "bg: %s: no existe ese trabajo\n", linea->commands[0].argv[1]);
+            for (i = 0; i < MAX_JOBS; i++) {
+                if (lista_jobs[i].estado != LIBRE && lista_jobs[i].id == id_buscado) {
+                    idx = i;
+                    break;
+                }   
+            }
+
+            if (idx == -1) {
+                fprintf(stderr, "bg: %s: no existe ese trabajo\n", linea->commands[pos].argv[1]);
+                return;
+            }
+            if (lista_jobs[idx].estado != STOPPED) {
+                fprintf(stderr, "bg: el trabajo [%d] ya está en ejecución\n", lista_jobs[idx].id);
+                return;
+            }
+        } 
+        else {
+            fprintf(stderr, "bg: Demasiados argumentos\n");
             return;
         }
-        if (lista_jobs[idx].estado != STOPPED) {
-            fprintf(stderr, "bg: el trabajo [%d] ya está en ejecución\n", lista_jobs[idx].id);
-            return;
-        }
-    } 
-    else {
-        fprintf(stderr, "bg: Demasiados argumentos\n");
-        return;
-    }
 
     // Reanudamos todos los procesos de ese trabajo (por si era una tubería)
     for (j = 0; j < lista_jobs[idx].ncommands; j++) {
@@ -202,8 +186,7 @@ void bg(tline *linea) {
     // Actualizamos su estado a RUNNING y lo mostramos
     lista_jobs[idx].estado = RUNNING;
     fprintf(stdout, "[%d]+ %s &\n", lista_jobs[idx].id, lista_jobs[idx].comando);
-}
-
+    }
 
 
 
@@ -329,20 +312,21 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
             }
             
             // Mandatos internos
-            if(strcmp(linea->commands[0].argv[0], "exit") == 0) {
-                break; // Exit lo que hace es salir por tanto simplemente hacemos break; 
+          
+            if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "exit") == 0) {
+                break; //Exit cierra la shell
             }
-            else if (strcmp(linea->commands[0].argv[0], "cd") == 0) {
-                cd(linea);
+            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "cd") == 0) {
+                cd(linea, 0); //Pasamos indice 0 porque solo hay un mandato
             }
-            else if (strcmp(linea->commands[0].argv[0], "umask") == 0) {
-                mi_umask(linea);// llamamos a su funcion 
+            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "umask") == 0) {
+                mi_umask(linea, 0);
             }
-            else if (strcmp(linea->commands[0].argv[0], "jobs") == 0) {
-                jobs(linea); 
+            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "jobs") == 0) {
+                jobs();
             }
-            else if (strcmp(linea->commands[0].argv[0], "bg") == 0) {
-                bg(linea);// llamamos a su funcion 
+            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "bg") == 0) {
+                bg(linea, 0);
             }
 
 
@@ -363,7 +347,7 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                         fprintf(stderr, "Fallo el fork()\n");
                         exit(-1);
                     }
-                    else if(pid == 0) {
+                    else if(pid == 0) { //Codigo hijo
                         if(i > 0) {
                             dup2(fd_entrada, STDIN_FILENO);
                             close(fd_entrada);
@@ -402,6 +386,26 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                             }
                             dup2(fd_redir, STDERR_FILENO);
                             close(fd_redir);
+                        }
+
+                        if (strcmp(linea->commands[i].argv[0], "exit") == 0) { //En una tuberia exit solo cierra este hijo, no la shell padre
+                            exit(0);
+                        }
+                        else if (strcmp(linea->commands[i].argv[0], "cd") == 0) { //Cambia de directorio solo dentro de este hijo temporal
+                            cd(linea, i);
+                            exit(0);
+                        }
+                        else if (strcmp(linea->commands[i].argv[0], "umask") == 0) { //Consulta o cambia la mascara solo en este hijo
+                            mi_umask(linea, i);
+                            exit(0);
+                        }
+                        else if (strcmp(linea->commands[i].argv[0], "jobs") == 0) { //Imprime los trabajos por la tuberia hacia el siguiente mandato
+                            jobs();
+                            exit(0);
+                        }
+                        else if (strcmp(linea->commands[i].argv[0], "bg") == 0) { //Reanuda el trabajo indicado y sale del hijo
+                            bg(linea, i);
+                            exit(0);
                         }
 
                         if(linea->commands[i].filename == NULL) {
