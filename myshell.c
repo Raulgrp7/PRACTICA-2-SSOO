@@ -194,6 +194,7 @@ Trabajo lista_jobs[MAX_JOBS]; // Tabla global que almacena todos los trabajos ac
 
 // Manejador de SIGINT (Ctrl+C) en el padre
 void manejador_sigint(int sig) {
+    (void)sig; //Para que no salte warning de parametro sin usar
     printf("\n");
     // Si NO hay comandos corriendo en primer plano, pintamos un prompt nuevo
     if (num_fg == 0) {
@@ -204,10 +205,12 @@ void manejador_sigint(int sig) {
 
 // Manejador de SIGTSTP (Ctrl+Z) en el padre
 void manejador_sigtstp(int sig) {
+    int i;
+    (void)sig; //Para que no salte warning de parametro sin usar
     printf("\n");
     if (num_fg > 0 && pids_fg != NULL) {
         // Si hay procesos en foreground, los paramos uno a uno
-        for (int i = 0; i < num_fg; i++) {
+        for (i = 0; i < num_fg; i++) {
             kill(pids_fg[i], SIGSTOP);
         }
     } else {
@@ -283,6 +286,7 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
         tline *linea; //Variable de tipo puntero a linea que usamos para apuntar a la funcion tokenize()
         int i;
         int parado;
+        int status;
         int fd_redir;
         int fd[2];
         int fd_entrada = -1;
@@ -311,21 +315,26 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                 continue;
             }
             
-            // Mandatos internos
+            // Mandatos internos (solo en el padre si no hay tuberias ni redirecciones)
           
-            if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "exit") == 0) {
+            if (linea->ncommands == 1 && linea->redirect_input == NULL && linea->redirect_output == NULL &&
+                linea->redirect_error == NULL && strcmp(linea->commands[0].argv[0], "exit") == 0) {
                 break; //Exit cierra la shell
             }
-            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "cd") == 0) {
+            else if (linea->ncommands == 1 && linea->redirect_input == NULL && linea->redirect_output == NULL &&
+                linea->redirect_error == NULL && strcmp(linea->commands[0].argv[0], "cd") == 0) {
                 cd(linea, 0); //Pasamos indice 0 porque solo hay un mandato
             }
-            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "umask") == 0) {
+            else if (linea->ncommands == 1 && linea->redirect_input == NULL && linea->redirect_output == NULL &&
+                linea->redirect_error == NULL && strcmp(linea->commands[0].argv[0], "umask") == 0) {
                 mi_umask(linea, 0);
             }
-            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "jobs") == 0) {
+            else if (linea->ncommands == 1 && linea->redirect_input == NULL && linea->redirect_output == NULL &&
+                linea->redirect_error == NULL && strcmp(linea->commands[0].argv[0], "jobs") == 0) {
                 jobs();
             }
-            else if (linea->ncommands == 1 && strcmp(linea->commands[0].argv[0], "bg") == 0) {
+            else if (linea->ncommands == 1 && linea->redirect_input == NULL && linea->redirect_output == NULL &&
+                linea->redirect_error == NULL && strcmp(linea->commands[0].argv[0], "bg") == 0) {
                 bg(linea, 0);
             }
 
@@ -348,44 +357,44 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                         exit(-1);
                     }
                     else if(pid == 0) { //Codigo hijo
-                        if(i > 0) {
-                            dup2(fd_entrada, STDIN_FILENO);
-                            close(fd_entrada);
+                        if(i > 0) { //Si no es el primer mandato, conectamos la entrada a la tuberia anterior
+                            dup2(fd_entrada, STDIN_FILENO); //Redirigimos la entrada estandar al extremo de lectura anterior
+                            close(fd_entrada); //Cerramos el descriptor porque ya lo hemos duplicado
                         }
-                        if(i < linea->ncommands - 1) {
-                            dup2(fd[1], STDOUT_FILENO);
-                            close(fd[0]);
-                            close(fd[1]);
+                        if(i < linea->ncommands - 1) { //Si no es el ultimo mandato, conectamos la salida a la tuberia siguiente
+                            dup2(fd[1], STDOUT_FILENO); //Redirigimos la salida estandar al extremo de escritura
+                            close(fd[0]); //Cerramos el extremo de lectura porque este hijo no lo usa
+                            close(fd[1]); //Cerramos el extremo de escritura porque ya esta duplicado
                         }
 
-                        if (i == 0 && linea->redirect_input != NULL) {
-                            fd_redir = open(linea->redirect_input, O_RDONLY);
+                        if (i == 0 && linea->redirect_input != NULL) { //Si es el primer mandato y hay redireccion de entrada (<)
+                            fd_redir = open(linea->redirect_input, O_RDONLY); //Abrimos el fichero en modo lectura
                             if (fd_redir < 0) {
                                 fprintf(stderr, "%s: Error. %s\n", linea->redirect_input, strerror(errno));
                                 exit(1);
                             }
-                            dup2(fd_redir, STDIN_FILENO);
-                            close(fd_redir);
+                            dup2(fd_redir, STDIN_FILENO); //Redirigimos la entrada estandar al fichero
+                            close(fd_redir); //Cerramos el descriptor porque ya esta duplicado
                         }
 
-                        if (i == linea->ncommands - 1 && linea->redirect_output != NULL) {
-                            fd_redir = open(linea->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                        if (i == linea->ncommands - 1 && linea->redirect_output != NULL) { //Si es el ultimo mandato y hay redireccion de salida (>)
+                            fd_redir = open(linea->redirect_output, O_WRONLY | O_CREAT | O_TRUNC, 0666); //Abrimos o creamos el fichero para escribir
                             if (fd_redir < 0) {
                                 fprintf(stderr, "%s: Error. %s\n", linea->redirect_output, strerror(errno));
                                 exit(1);
                             }
-                            dup2(fd_redir, STDOUT_FILENO);
-                            close(fd_redir);
+                            dup2(fd_redir, STDOUT_FILENO); //Redirigimos la salida estandar al fichero
+                            close(fd_redir); //Cerramos el descriptor porque ya esta duplicado
                         }
 
-                        if (i == linea->ncommands - 1 && linea->redirect_error != NULL) {
-                            fd_redir = open(linea->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                        if (i == linea->ncommands - 1 && linea->redirect_error != NULL) { //Si es el ultimo mandato y hay redireccion de error (>&)
+                            fd_redir = open(linea->redirect_error, O_WRONLY | O_CREAT | O_TRUNC, 0666); //Abrimos o creamos el fichero para guardar errores
                             if (fd_redir < 0) {
                                 fprintf(stderr, "%s: Error. %s\n", linea->redirect_error, strerror(errno));
                                 exit(1);
                             }
-                            dup2(fd_redir, STDERR_FILENO);
-                            close(fd_redir);
+                            dup2(fd_redir, STDERR_FILENO); //Redirigimos la salida de error al fichero
+                            close(fd_redir); //Cerramos el descriptor porque ya esta duplicado
                         }
 
                         if (strcmp(linea->commands[i].argv[0], "exit") == 0) { //En una tuberia exit solo cierra este hijo, no la shell padre
@@ -444,7 +453,6 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                     parado = 0;
 
                     for (i = 0; i < linea->ncommands; i++) {
-                        int status;
                         waitpid(pids[i], &status, WUNTRACED);
 
                         if (WIFSTOPPED(status)) {
@@ -467,6 +475,12 @@ void actualizar_job(pid_t pid) { //Funcion para quitar un trabajo en segundo pla
                 // Llevaba &: guardamos el trabajo como RUNNING 
                     registrar_job(pids, linea->ncommands, buffer, RUNNING);
                         }
+            }
+        }
+
+        for (i = 0; i < MAX_JOBS; i++) { //Liberamos la memoria de los trabajos que se queden activos al salir
+            if (lista_jobs[i].estado != LIBRE && lista_jobs[i].pids != NULL) {
+                free(lista_jobs[i].pids);
             }
         }
 
